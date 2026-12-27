@@ -2698,6 +2698,179 @@ export const handleRequest = async (fullUrl, options = {}) => {
           message: `Successfully synchronized ${mockTrades.length} Forex/CFD trades from MT5 server!`,
         };
       }
+      if (urlPath.startsWith('/mt5/bridge')) {
+        const cfgKey = `mt5_bridge_config_${activeUser.id}`;
+        const logsKey = `mt5_bridge_logs_${activeUser.id}`;
+        const tradesKey = `trades_${activeUser.id}`;
+        const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3001';
+
+        const getCfg = () => {
+          let cfg = getStorageItem(cfgKey, null);
+          if (!cfg) {
+            cfg = {
+              apiToken: `tj_mt5_local_${activeUser.id}_${Math.random().toString(16).slice(2, 14)}`,
+              accountId: null,
+              autoSyncEnabled: true,
+              lastHeartbeatAt: null,
+              lastSyncAt: null,
+              lastAccountLogin: '',
+              lastServer: '',
+              lastBroker: '',
+              lastBalance: null,
+              lastEquity: null,
+              lastCurrency: 'USD',
+              lastOpenPositions: 0,
+              lastTerminalBuild: '',
+              updatedAt: new Date().toISOString(),
+            };
+            setStorageItem(cfgKey, cfg);
+          }
+          return cfg;
+        };
+
+        const decorateCfg = (cfg) => {
+          const trades = getStorageItem(tradesKey, []).filter(
+            (t) => t.mt5Ticket || (Array.isArray(t.tags) && t.tags.some((tg) => String(tg).includes('MT5')))
+          );
+          const netPnl = trades.reduce((sum, t) => sum + (parseFloat(t.pnl) || 0), 0);
+          return {
+            ...cfg,
+            online: false,
+            status: cfg.autoSyncEnabled === false ? 'paused' : 'waiting',
+            origin,
+            webhookUrl: `${origin}/api/mt5/webhook`,
+            heartbeatUrl: `${origin}/api/mt5/heartbeat`,
+            syncedCount: trades.length,
+            netPnl,
+            localMode: true,
+          };
+        };
+
+        if (urlPath === '/mt5/bridge/config' && method === 'GET') {
+          return decorateCfg(getCfg());
+        }
+        if (urlPath === '/mt5/bridge/config' && method === 'PUT') {
+          const cfg = getCfg();
+          const updated = {
+            ...cfg,
+            accountId: body.accountId !== undefined ? (body.accountId ? Number(body.accountId) : null) : cfg.accountId,
+            autoSyncEnabled: typeof body.autoSyncEnabled === 'boolean' ? body.autoSyncEnabled : cfg.autoSyncEnabled,
+            updatedAt: new Date().toISOString(),
+          };
+          setStorageItem(cfgKey, updated);
+          return decorateCfg(updated);
+        }
+        if (urlPath === '/mt5/bridge/rotate-token' && method === 'POST') {
+          const cfg = getCfg();
+          const updated = {
+            ...cfg,
+            apiToken: `tj_mt5_local_${activeUser.id}_${Math.random().toString(16).slice(2, 14)}`,
+            updatedAt: new Date().toISOString(),
+          };
+          setStorageItem(cfgKey, updated);
+          const logs = getStorageItem(logsKey, []);
+          logs.unshift({
+            id: Date.now(),
+            event_type: 'token_rotated',
+            ticket: '',
+            symbol: '',
+            message: 'API token rotated (Local Mode).',
+            created_at: new Date().toISOString(),
+          });
+          setStorageItem(logsKey, logs.slice(0, 100));
+          return decorateCfg(updated);
+        }
+        if (urlPath === '/mt5/bridge/logs' && method === 'GET') {
+          return { logs: getStorageItem(logsKey, []) };
+        }
+        if (urlPath === '/mt5/bridge/logs' && method === 'DELETE') {
+          setStorageItem(logsKey, []);
+          return { success: true };
+        }
+        if (urlPath === '/mt5/bridge/trades' && method === 'GET') {
+          const trades = getStorageItem(tradesKey, []).filter(
+            (t) => t.mt5Ticket || (Array.isArray(t.tags) && t.tags.some((tg) => String(tg).includes('MT5')))
+          );
+          return { trades };
+        }
+        if (urlPath === '/mt5/bridge/test' && method === 'POST') {
+          const logs = getStorageItem(logsKey, []);
+          logs.unshift({
+            id: Date.now(),
+            event_type: 'test_ping',
+            ticket: '',
+            symbol: '',
+            message: 'Local Mode bridge test passed. Connect backend server for live MetaTrader 5 EA webhooks.',
+            created_at: new Date().toISOString(),
+          });
+          setStorageItem(logsKey, logs.slice(0, 100));
+          return {
+            success: true,
+            latencyMs: 2,
+            status: 'ready',
+            message: 'Local Mode test passed. Start the Express backend for live MT5 EA webhooks.',
+          };
+        }
+      }
+      if (urlPath === '/mt5/webhook' && method === 'POST') {
+        const tradesKey = `trades_${activeUser.id}`;
+        const logsKey = `mt5_bridge_logs_${activeUser.id}`;
+        const cfgKey = `mt5_bridge_config_${activeUser.id}`;
+        const cfg = getStorageItem(cfgKey, { accountId: null });
+        const trades = getStorageItem(tradesKey, []);
+        const logs = getStorageItem(logsKey, []);
+        const ticket = String(body.ticket || '').trim();
+        const symbol = String(body.symbol || '').trim().toUpperCase();
+        const pnl = Number(body.profit);
+        if (!ticket || !symbol || isNaN(pnl)) {
+          throw { status: 400, message: 'ticket, symbol, and numeric profit are required' };
+        }
+        if (trades.some((t) => String(t.mt5Ticket || '') === ticket)) {
+          logs.unshift({
+            id: Date.now(),
+            event_type: 'duplicate_skipped',
+            ticket,
+            symbol,
+            message: `Skipped duplicate ticket #${ticket} (${symbol}) [Local Mode].`,
+            created_at: new Date().toISOString(),
+          });
+          setStorageItem(logsKey, logs.slice(0, 100));
+          return { success: true, synced: 0, duplicates: 1, status: 'duplicate', message: `Skipped duplicate ticket #${ticket}.` };
+        }
+        const side = String(body.type || '').toLowerCase().includes('short') || String(body.type || '').toLowerCase() === 'sell' ? 'Short' : 'Long';
+        const newTrade = {
+          id: Date.now(),
+          mt5Ticket: ticket,
+          symbol,
+          type: side,
+          entryPrice: Number(body.entryPrice ?? body.price ?? 0) || 0,
+          exitPrice: Number(body.exitPrice ?? body.price ?? 0) || 0,
+          lotSize: Number(body.volume ?? body.lotSize ?? 0) || 0,
+          stopLoss: Number(body.stopLoss ?? 0) || 0,
+          takeProfit: Number(body.takeProfit ?? 0) || 0,
+          commission: Number(body.commission ?? 0) || 0,
+          pnl,
+          entryTime: body.entryTime || body.time || new Date().toISOString(),
+          exitTime: body.exitTime || body.time || new Date().toISOString(),
+          setup: 'MT5 Bridge Sync',
+          grade: 'B',
+          notes: `MT5 Bridge Sync (Local Mode) — Ticket #${ticket}`,
+          tags: ['MT5-Bridge', symbol, side],
+          accountId: cfg.accountId || null,
+          createdAt: new Date().toISOString(),
+        };
+        setStorageItem(tradesKey, [newTrade, ...trades]);
+        logs.unshift({
+          id: Date.now(),
+          event_type: 'deal_synced',
+          ticket,
+          symbol,
+          message: `Synced ${side} ${symbol} (${newTrade.lotSize} lot) • P&L ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} [Local Mode]`,
+          created_at: new Date().toISOString(),
+        });
+        setStorageItem(logsKey, logs.slice(0, 100));
+        return { success: true, synced: 1, duplicates: 0, status: 'synced', message: `Synced deal #${ticket} (Local Mode).` };
+      }
     }
     
     throw { status: 404, message: 'Route not mocked locally' };

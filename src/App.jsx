@@ -26,6 +26,7 @@ import CalendarPage from './pages/Calendar';
 import DailyJournal from './pages/DailyJournal';
 import SharedTrade from './pages/SharedTrade';
 import TradingViewPage from './pages/TradingView';
+import MT5Bridge from './pages/MT5Bridge';
 import LandingPage from './pages/LandingPage';
 import OrbisNft from './pages/OrbisNft';
 import News from './pages/News';
@@ -1857,6 +1858,7 @@ const Sidebar = ({ mobileMenuOpen, onClose }) => {
     { path: '/psychology',    icon: <Brain size={16}/>,           label: 'Psychology' },
     { path: '/stoic',         icon: <Shield size={16}/>,          label: 'Stoic Mindset' },
     { path: '/tradingview',   icon: <TrendingUp size={16}/>,      label: 'TV Analysis' },
+    { path: '/mt5-bridge',    icon: <Wifi size={16}/>,            label: 'MT5 Bridge' },
     { path: '/daily-journal', icon: <NotebookPen size={16}/>,     label: 'Daily Notes' },
     { path: '/charts',        icon: <ImageIcon size={16}/>,       label: 'Charts' },
   ];
@@ -2049,6 +2051,7 @@ const Header = ({ onMenuToggle }) => {
     '/analytics': 'Analytics', '/asset-allocation': 'Asset Allocation', '/psychology': 'Psychology',
     '/daily-journal': 'Daily Notes', '/charts': 'Charts', '/settings': 'Settings',
     '/tradingview': 'TradingView Analysis',
+    '/mt5-bridge': 'MT5 Bridge',
     '/accounts': 'Trading Accounts',
     '/achievements': 'Achievements Wall',
     '/rules': 'Trading Rules Playbook',
@@ -2394,6 +2397,7 @@ function AppContent() {
                     <Route path="/asset-allocation" element={<AssetAllocation />} />
                     <Route path="/psychology" element={<Emotions />} />
                     <Route path="/tradingview" element={<TradingViewPage />} />
+                    <Route path="/mt5-bridge" element={<MT5Bridge />} />
                     <Route path="/accounts" element={<Accounts />} />
                     <Route path="/achievements" element={<Achievements />} />
                     <Route path="/rules" element={<TradingRules />} />

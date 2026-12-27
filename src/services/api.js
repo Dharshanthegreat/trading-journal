@@ -383,7 +383,7 @@ export const tradingview = {
   status: () => request('/tradingview/status'),
 };
 
-// ─── MT5 Connection ──────────────────────────────────
+// ─── MT5 Connection & Bridge ─────────────────────────
 export const mt5 = {
   connect: (accountNumber, password, serverName, accountType) =>
     request('/mt5/connect', {
@@ -395,6 +395,45 @@ export const mt5 = {
   status: () => request('/mt5/status'),
   syncTrades: () =>
     request('/mt5/sync-trades', { method: 'POST' }),
+  bridgeConfig: () => request('/mt5/bridge/config'),
+  updateBridgeConfig: (data) =>
+    request('/mt5/bridge/config', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  rotateBridgeToken: () =>
+    request('/mt5/bridge/rotate-token', { method: 'POST' }),
+  bridgeLogs: (limit = 50) => request(`/mt5/bridge/logs?limit=${limit}`),
+  clearBridgeLogs: () =>
+    request('/mt5/bridge/logs', { method: 'DELETE' }),
+  bridgeTrades: (limit = 100) => request(`/mt5/bridge/trades?limit=${limit}`),
+  testBridge: () =>
+    request('/mt5/bridge/test', { method: 'POST' }),
+  sendWebhookTest: (token, payload) =>
+    request('/mt5/webhook', {
+      method: 'POST',
+      headers: token ? { 'x-mt5-token': token } : {},
+      body: JSON.stringify(payload),
+    }),
+  downloadEaScript: async () => {
+    if (isLocalMode) {
+      const res = await fetch(`${import.meta.env.BASE_URL}TradingJournal_MT5_Bridge.mq5`);
+      if (!res.ok) throw new Error('Failed to download EA script template');
+      return await res.text();
+    }
+    const headers = {};
+    const token = localStorage.getItem('token');
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const res = await fetch(`${BASE}/mt5/bridge/ea-script`, {
+      headers,
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Download failed: ${res.status}`);
+    }
+    return await res.text();
+  },
 };
 
 // ─── Backup ──────────────────────────────────────────

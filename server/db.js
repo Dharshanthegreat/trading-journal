@@ -156,6 +156,37 @@ async function initDB() {
         is_active BOOLEAN DEFAULT TRUE,
         created_at TIMESTAMP DEFAULT NOW()
       );
+
+      CREATE TABLE IF NOT EXISTS mt5_bridge_config (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        api_token TEXT UNIQUE NOT NULL,
+        account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+        auto_sync_enabled BOOLEAN DEFAULT TRUE,
+        last_heartbeat_at TIMESTAMPTZ,
+        last_sync_at TIMESTAMPTZ,
+        last_account_login TEXT DEFAULT '',
+        last_server TEXT DEFAULT '',
+        last_broker TEXT DEFAULT '',
+        last_balance DOUBLE PRECISION,
+        last_equity DOUBLE PRECISION,
+        last_currency TEXT DEFAULT 'USD',
+        last_open_positions INTEGER DEFAULT 0,
+        last_terminal_build TEXT DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS mt5_bridge_logs (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        event_type TEXT NOT NULL,
+        ticket TEXT DEFAULT '',
+        symbol TEXT DEFAULT '',
+        message TEXT DEFAULT '',
+        payload JSONB,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
     `);
 
     // Create indexes
@@ -172,6 +203,7 @@ async function initDB() {
       CREATE INDEX IF NOT EXISTS idx_achievements_user ON achievements(user_id);
       CREATE INDEX IF NOT EXISTS idx_trading_rules_user_account ON trading_rules(user_id, account_id);
       CREATE INDEX IF NOT EXISTS idx_users_dashboard_share_token ON users(dashboard_share_token);
+      CREATE INDEX IF NOT EXISTS idx_mt5_bridge_logs_user_created ON mt5_bridge_logs(user_id, created_at DESC);
     `);
 
     // Database schema migrations
@@ -185,6 +217,7 @@ async function initDB() {
       ALTER TABLE trades ADD COLUMN IF NOT EXISTS risk_reward_ratio DOUBLE PRECISION DEFAULT 0;
       ALTER TABLE trades ADD COLUMN IF NOT EXISTS commission DOUBLE PRECISION DEFAULT 0;
       ALTER TABLE trades ADD COLUMN IF NOT EXISTS rules_checklist TEXT DEFAULT '{}';
+      ALTER TABLE trades ADD COLUMN IF NOT EXISTS mt5_ticket TEXT;
       ALTER TABLE accounts ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT '';
       ALTER TABLE accounts ADD COLUMN IF NOT EXISTS profit_target DOUBLE PRECISION DEFAULT 0;
       ALTER TABLE accounts ADD COLUMN IF NOT EXISTS max_loss_limit DOUBLE PRECISION DEFAULT 0;
@@ -198,6 +231,12 @@ async function initDB() {
       ALTER TABLE accounts ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
       ALTER TABLE trading_rules ADD COLUMN IF NOT EXISTS passed_count INTEGER DEFAULT 0;
       ALTER TABLE trading_rules ADD COLUMN IF NOT EXISTS failed_count INTEGER DEFAULT 0;
+    `);
+
+    await client.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_trades_user_mt5_ticket
+      ON trades(user_id, mt5_ticket)
+      WHERE mt5_ticket IS NOT NULL;
     `);
 
     await client.query('COMMIT');

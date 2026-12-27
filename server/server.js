@@ -116,7 +116,12 @@ app.use('/api/trades', authenticateToken, tradeRoutes);
 app.use('/api/journal', authenticateToken, journalRoutes);
 app.use('/api/ai', authenticateToken, aiRoutes);
 app.use('/api/tradingview', authenticateToken, tradingviewRoutes);
-app.use('/api/mt5', authenticateToken, mt5Routes);
+app.use('/api/mt5', (req, res, next) => {
+  if (req.path === '/webhook' || req.path === '/heartbeat') {
+    return next();
+  }
+  authenticateToken(req, res, next);
+}, mt5Routes);
 app.use('/api/backup', authenticateToken, backupRoutes);
 app.use('/api/news', authenticateToken, newsRoutes);
 app.use('/api/notion', (req, res, next) => {
