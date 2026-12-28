@@ -2,32 +2,33 @@
 //|                                   TradingJournal_MT5_Bridge.mq5 |
 //|                                  Copyright 2026, Trading Journal |
 //|                                                                  |
-//|  Setup:                                                          |
-//|  1. Copy this file to MQL5\Experts\ in your MT5 Data Folder.   |
-//|  2. Open in MetaEditor and press F7 (Compile).                   |
-//|  3. In MT5 go to Tools -> Options -> Expert Advisors:            |
-//|     Enable "Allow WebRequest for listed URL" and add your        |
-//|     server origin (e.g. http://localhost:3001 or https://...).   |
-//|  4. Attach EA to any chart and enable "Algo Trading".            |
+//|  3-Step Setup:                                                   |
+//|  1. Copy this file to MQL5\Experts\ and compile in MetaEditor. |
+//|  2. MT5 -> Tools -> Options -> Expert Advisors:                  |
+//|     Check "Allow WebRequest for listed URL" and add your site:   |
+//|     e.g. https://trading-journal-kappa-eight.vercel.app          |
+//|  3. Attach to ANY chart and turn ON "Algo Trading".              |
 //+------------------------------------------------------------------+
 #property copyright "Trading Journal"
-#property version   "3.00"
-#property description "MetaTrader 5 Expert Advisor Bridge for Trading Journal."
-#property description "Sends live account heartbeats and closed deals via HTTP WebRequest."
+#property version   "3.10"
+#property description "Syncs ALL historical and live closed MT5 trades to Trading Journal."
+#property description "Uses batched HTTP WebRequest with server-side ticket deduplication."
 
 //--- Input parameters
-input string   InpWebhookUrl      = "http://localhost:3001/api/mt5/webhook";   // Closed Deals Webhook URL
-input string   InpHeartbeatUrl    = "http://localhost:3001/api/mt5/heartbeat"; // Heartbeat Status URL
-input string   InpApiToken        = "PASTE_YOUR_MT5_BRIDGE_TOKEN_HERE";     // Personal MT5 Bridge API Token
-input int      InpSyncInterval    = 30;                 // Sync Interval (Seconds)
-input int      InpHistoryDays     = 30;                 // Initial History Lookback (Days)
-input bool     InpSyncHistory     = true;               // Sync Historical Deals on Startup
-input bool     InpSendHeartbeat   = true;               // Send Live Heartbeat Status
-input bool     InpIncludeSwap     = true;               // Include Swap in Deal Profit
-input long     InpMagicFilter     = 0;                  // Magic Number Filter (0 = All)
-input int      InpRequestTimeout  = 8000;               // WebRequest Timeout (ms)
+input string   InpWebhookUrl       = "https://trading-journal-kappa-eight.vercel.app/api/mt5/webhook";   // Closed Deals Webhook URL
+input string   InpHeartbeatUrl     = "https://trading-journal-kappa-eight.vercel.app/api/mt5/heartbeat"; // Heartbeat Status URL
+input string   InpApiToken         = "PASTE_YOUR_MT5_BRIDGE_TOKEN_HERE";     // Personal MT5 Bridge API Token
+input bool     InpSyncAllHistory   = true;               // Sync ALL Account History on Startup
+input int      InpHistoryDays      = 0;                  // Lookback Days (0 = ALL if SyncAllHistory)
+input int      InpBatchSize        = 25;                 // Deals Per Webhook Request (1-100)
+input int      InpHeartbeatSeconds = 30;                 // Live Heartbeat Interval (Seconds)
+input int      InpPollSeconds      = 5;                  // Catch-Up Deal Poll Interval (Seconds)
+input bool     InpSendHeartbeat    = true;               // Send Live Balance/Equity Heartbeat
+input bool     InpIncludeSwap      = true;               // Include Swap in Deal Profit
+input long     InpMagicFilter      = 0;                  // Magic Number Filter (0 = All Trades)
+input int      InpRequestTimeout   = 15000;              // WebRequest Timeout (ms)
 
-//--- Internal struct to store closing deals before position lookup
+//--- Internal struct for closing deals collected in pass 1
 struct ClosedDealInfo
   {
    ulong    ticket;
@@ -49,10 +50,15 @@ struct ClosedDealInfo
   };
 
 //--- Global state
-datetime lastSyncTime = 0;
+datetime g_lastSyncTime      = 0;
+datetime g_lastHeartbeatTime = 0;
+datetime g_lastPollTime      = 0;
+bool     g_syncPending       = false;
+bool     g_initialSyncDone   = false;
+bool     g_syncInProgress    = false;
 
 //+------------------------------------------------------------------+
-//| Helper: Escape a string for safe JSON output                     |
+//| Escape a string for safe JSON output                             |
 //+------------------------------------------------------------------+
 string JsonEscape(string s)
   {
@@ -65,7 +71,7 @@ string JsonEscape(string s)
   }
 
 //+------------------------------------------------------------------+
-//| Helper: Format datetime as ISO-8601 UTC string                   |
+//| Format datetime as ISO-8601 UTC string                           |
 //+------------------------------------------------------------------+
 string FormatIsoTime(datetime dt)
   {
@@ -78,7 +84,7 @@ string FormatIsoTime(datetime dt)
   }
 
 //+------------------------------------------------------------------+
-//| Helper: Send JSON POST request via MT5 WebRequest                |
+//| Send JSON POST request via MT5 WebRequest                        |
 //+------------------------------------------------------------------+
 bool SendJsonPost(string url, string jsonPayload, string &responseText, int &httpStatus)
   {
@@ -88,7 +94,7 @@ bool SendJsonPost(string url, string jsonPayload, string &responseText, int &htt
 
    int byteLen = StringToCharArray(jsonPayload, postData, 0, WHOLE_ARRAY, CP_UTF8);
    if(byteLen > 0)
-      ArrayResize(postData, byteLen - 1); // Remove trailing null byte
+      ArrayResize(postData, byteLen - 1); // Strip trailing null terminator
 
    string headers = "Content-Type: application/json\r\nX-MT5-Token: " + InpApiToken + "\r\n";
 
@@ -99,7 +105,7 @@ bool SendJsonPost(string url, string jsonPayload, string &responseText, int &htt
      {
       int err = GetLastError();
       if(err == 4014)
-         Print("[MT5 Bridge] ERROR 4014: URL not allowed. Add this server origin under Tools -> Options -> Expert Advisors -> Allow WebRequest for listed URL: ", url);
+         Print("[MT5 Bridge] ERROR 4014: Add this server origin in Tools -> Options -> Expert Advisors -> Allow WebRequest for listed URL: ", url);
       else
          Print("[MT5 Bridge] WebRequest failed for ", url, " | Error code: ", err);
       responseText = "";
@@ -131,7 +137,7 @@ bool SendHeartbeat()
    double balance       = AccountInfoDouble(ACCOUNT_BALANCE);
    double equity        = AccountInfoDouble(ACCOUNT_EQUITY);
    int    openPositions = PositionsTotal();
-   int    build         = TerminalInfoInteger(TERMINAL_BUILD);
+   int    build         = (int)TerminalInfoInteger(TERMINAL_BUILD);
 
    string payload = StringFormat(
       "{\"token\":\"%s\",\"account\":\"%lld\",\"server\":\"%s\",\"broker\":\"%s\",\"currency\":\"%s\",\"balance\":%.2f,\"equity\":%.2f,\"openPositions\":%d,\"terminalBuild\":\"%d\"}",
@@ -152,17 +158,34 @@ bool SendHeartbeat()
   }
 
 //+------------------------------------------------------------------+
-//| Collect & send closed deals to Trading Journal webhook           |
+//| Collect & batch-send closed deals to Trading Journal webhook     |
 //+------------------------------------------------------------------+
-void SyncDealsHistory()
+void SyncDealsHistory(bool fullScan)
   {
-   datetime toDate = TimeCurrent();
-   // Rewind slightly (60s) to avoid missing deals written at the exact same second; server deduplicates by ticket
-   datetime fromDate = (lastSyncTime > 0) ? (lastSyncTime - 60) : (toDate - (86400 * MathMax(InpHistoryDays, 1)));
+   if(g_syncInProgress)
+      return;
+   g_syncInProgress = true;
+
+   datetime toDate = TimeCurrent() + 60; // Small forward buffer for broker clock skew
+   datetime fromDate;
+
+   if(fullScan)
+     {
+      if(InpSyncAllHistory || InpHistoryDays <= 0)
+         fromDate = D'2000.01.01 00:00:00';
+      else
+         fromDate = TimeCurrent() - (86400 * InpHistoryDays);
+     }
+   else
+     {
+      // Overlap 2 minutes to prevent missing deals written at same second; server deduplicates by ticket
+      fromDate = (g_lastSyncTime > 120) ? (g_lastSyncTime - 120) : D'2000.01.01 00:00:00';
+     }
 
    if(!HistorySelect(fromDate, toDate))
      {
       Print("[MT5 Bridge] Failed to select deal history range.");
+      g_syncInProgress = false;
       return;
      }
 
@@ -170,14 +193,14 @@ void SyncDealsHistory()
    ClosedDealInfo deals[];
    int dealCount = 0;
 
-   // Pass 1: gather closing deals before querying HistorySelectByPosition
+   // Pass 1: collect closing deals BEFORE calling HistorySelectByPosition
    for(int i = 0; i < totalDeals; i++)
      {
       ulong dealTicket = HistoryDealGetTicket(i);
       if(dealTicket == 0) continue;
 
       long dealEntry = HistoryDealGetInteger(dealTicket, DEAL_ENTRY);
-      if(dealEntry != DEAL_ENTRY_OUT && dealEntry != DEAL_ENTRY_INOUT) continue;
+      if(dealEntry != DEAL_ENTRY_OUT && dealEntry != DEAL_ENTRY_INOUT && dealEntry != DEAL_ENTRY_OUT_BY) continue;
 
       long dealType = HistoryDealGetInteger(dealTicket, DEAL_TYPE);
       if(dealType != DEAL_TYPE_BUY && dealType != DEAL_TYPE_SELL) continue;
@@ -188,7 +211,7 @@ void SyncDealsHistory()
       string symbol = HistoryDealGetString(dealTicket, DEAL_SYMBOL);
       if(StringLen(symbol) == 0) continue;
 
-      ArrayResize(deals, dealCount + 1);
+      ArrayResize(deals, dealCount + 1, 100);
       deals[dealCount].ticket     = dealTicket;
       deals[dealCount].positionId = HistoryDealGetInteger(dealTicket, DEAL_POSITION_ID);
       deals[dealCount].magic      = magic;
@@ -210,16 +233,16 @@ void SyncDealsHistory()
 
    if(dealCount == 0)
      {
-      lastSyncTime = toDate;
+      g_lastSyncTime = TimeCurrent();
+      g_initialSyncDone = true;
+      g_syncPending = false;
+      g_syncInProgress = false;
+      if(fullScan)
+         Print("[MT5 Bridge] Initial scan complete: 0 closed deals found.");
       return;
      }
 
-   // Pass 2: enrich entry price/time & commission from opening deal, then POST each deal
-   bool allSucceeded = true;
-   int sentCount = 0;
-   long login = AccountInfoInteger(ACCOUNT_LOGIN);
-   string server = AccountInfoString(ACCOUNT_SERVER);
-
+   // Pass 2: enrich entry price, entry time, and opening commission from matching DEAL_ENTRY_IN
    for(int j = 0; j < dealCount; j++)
      {
       if(deals[j].positionId > 0 && HistorySelectByPosition(deals[j].positionId))
@@ -242,37 +265,58 @@ void SyncDealsHistory()
               }
            }
         }
+     }
 
-      // Closing a Long position is recorded as a DEAL_TYPE_SELL exit deal
-      string side = (deals[j].dealType == DEAL_TYPE_SELL) ? "Long" : "Short";
-      double reportedProfit = InpIncludeSwap ? (deals[j].profit + deals[j].swap) : deals[j].profit;
+   // Pass 3: upload in clean batches
+   int batchSize = MathMax(1, MathMin(InpBatchSize, 100));
+   long login = AccountInfoInteger(ACCOUNT_LOGIN);
+   string server = AccountInfoString(ACCOUNT_SERVER);
+   bool allSucceeded = true;
+   int uploadedDeals = 0;
 
-      string payload = StringFormat(
-         "{\"token\":\"%s\",\"ticket\":\"%llu\",\"account\":\"%lld\",\"server\":\"%s\",\"symbol\":\"%s\",\"type\":\"%s\",\"volume\":%.2f,\"entryPrice\":%.5f,\"exitPrice\":%.5f,\"stopLoss\":%.5f,\"takeProfit\":%.5f,\"profit\":%.2f,\"swap\":%.2f,\"commission\":%.2f,\"entryTime\":\"%s\",\"exitTime\":\"%s\",\"comment\":\"%s\"}",
-         JsonEscape(InpApiToken),
-         deals[j].ticket,
-         login,
-         JsonEscape(server),
-         JsonEscape(deals[j].symbol),
-         side,
-         deals[j].volume,
-         deals[j].entryPrice,
-         deals[j].exitPrice,
-         deals[j].stopLoss,
-         deals[j].takeProfit,
-         reportedProfit,
-         deals[j].swap,
-         deals[j].commission,
-         FormatIsoTime(deals[j].entryTime),
-         FormatIsoTime(deals[j].exitTime),
-         JsonEscape(deals[j].comment)
-      );
+   for(int start = 0; start < dealCount; start += batchSize)
+     {
+      int end = MathMin(start + batchSize, dealCount);
+      string dealsJson = "[";
+
+      for(int idx = start; idx < end; idx++)
+        {
+         if(idx > start)
+            dealsJson += ",";
+
+         // Closing a Buy/Long position creates a DEAL_TYPE_SELL exit deal
+         string side = (deals[idx].dealType == DEAL_TYPE_SELL) ? "Long" : "Short";
+         double reportedProfit = InpIncludeSwap ? (deals[idx].profit + deals[idx].swap) : deals[idx].profit;
+
+         dealsJson += StringFormat(
+            "{\"ticket\":\"%llu\",\"account\":\"%lld\",\"server\":\"%s\",\"symbol\":\"%s\",\"type\":\"%s\",\"volume\":%.2f,\"entryPrice\":%.5f,\"exitPrice\":%.5f,\"stopLoss\":%.5f,\"takeProfit\":%.5f,\"profit\":%.2f,\"swap\":%.2f,\"commission\":%.2f,\"entryTime\":\"%s\",\"exitTime\":\"%s\",\"comment\":\"%s\"}",
+            deals[idx].ticket,
+            login,
+            JsonEscape(server),
+            JsonEscape(deals[idx].symbol),
+            side,
+            deals[idx].volume,
+            deals[idx].entryPrice,
+            deals[idx].exitPrice,
+            deals[idx].stopLoss,
+            deals[idx].takeProfit,
+            reportedProfit,
+            deals[idx].swap,
+            deals[idx].commission,
+            FormatIsoTime(deals[idx].entryTime),
+            FormatIsoTime(deals[idx].exitTime),
+            JsonEscape(deals[idx].comment)
+         );
+        }
+
+      dealsJson += "]";
+      string payload = StringFormat("{\"token\":\"%s\",\"deals\":%s}", JsonEscape(InpApiToken), dealsJson);
 
       string resp = "";
       int status = 0;
       if(SendJsonPost(InpWebhookUrl, payload, resp, status))
         {
-         sentCount++;
+         uploadedDeals += (end - start);
         }
       else
         {
@@ -280,10 +324,30 @@ void SyncDealsHistory()
         }
      }
 
-   Print("[MT5 Bridge] Sync pass complete. Sent ", sentCount, "/", dealCount, " closed deal(s).");
+   if(fullScan || uploadedDeals > 0)
+      Print("[MT5 Bridge] Synced batch pass: ", uploadedDeals, "/", dealCount, " closed deal(s) delivered.");
 
    if(allSucceeded)
-      lastSyncTime = toDate;
+     {
+      g_lastSyncTime = TimeCurrent();
+      g_initialSyncDone = true;
+      g_syncPending = false;
+     }
+
+   g_syncInProgress = false;
+  }
+
+//+------------------------------------------------------------------+
+//| Trigger near-instant sync when a trade closes in MT5             |
+//+------------------------------------------------------------------+
+void OnTradeTransaction(const MqlTradeTransaction &trans,
+                        const MqlTradeRequest &request,
+                        const MqlTradeResult &result)
+  {
+   if(trans.type == TRADE_TRANSACTION_DEAL_ADD)
+     {
+      g_syncPending = true;
+     }
   }
 
 //+------------------------------------------------------------------+
@@ -292,23 +356,26 @@ void SyncDealsHistory()
 int OnInit()
   {
    if(StringLen(InpApiToken) == 0 || StringFind(InpApiToken, "PASTE_YOUR_") == 0)
-     {
-      Print("[MT5 Bridge] WARNING: Set InpApiToken to your personal token from the Trading Journal MT5 Bridge page.");
-     }
+      Print("[MT5 Bridge] WARNING: Paste your personal token from the Trading Journal MT5 Bridge page.");
 
    Print("--------------------------------------------------");
-   Print("Trading Journal MT5 Bridge v3.0 Initializing...");
+   Print("Trading Journal MT5 Bridge v3.1 Initializing...");
    Print("Account: ", AccountInfoInteger(ACCOUNT_LOGIN), " | Server: ", AccountInfoString(ACCOUNT_SERVER));
+   Print("History Mode: ", InpSyncAllHistory ? "ALL ACCOUNT HISTORY" : ("Last " + IntegerToString(InpHistoryDays) + " days"));
    Print("Webhook URL: ", InpWebhookUrl);
    Print("--------------------------------------------------");
 
-   EventSetTimer(MathMax(InpSyncInterval, 5));
+   EventSetTimer(1); // 1s tick allows near-instant post-close sync without blocking MT5
 
    if(InpSendHeartbeat)
+     {
       SendHeartbeat();
+      g_lastHeartbeatTime = TimeCurrent();
+     }
 
-   if(InpSyncHistory)
-      SyncDealsHistory();
+   // Sync full history right away on startup
+   SyncDealsHistory(true);
+   g_lastPollTime = TimeCurrent();
 
    return(INIT_SUCCEEDED);
   }
@@ -327,8 +394,18 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTimer()
   {
-   if(InpSendHeartbeat)
+   datetime now = TimeCurrent();
+
+   if(InpSendHeartbeat && (now - g_lastHeartbeatTime) >= MathMax(InpHeartbeatSeconds, 5))
+     {
       SendHeartbeat();
-   SyncDealsHistory();
+      g_lastHeartbeatTime = now;
+     }
+
+   if(g_syncPending || (now - g_lastPollTime) >= MathMax(InpPollSeconds, 2))
+     {
+      SyncDealsHistory(!g_initialSyncDone);
+      g_lastPollTime = now;
+     }
   }
 //+------------------------------------------------------------------+

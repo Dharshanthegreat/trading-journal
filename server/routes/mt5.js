@@ -300,7 +300,7 @@ router.delete('/bridge/logs', async (req, res) => {
 router.get('/bridge/trades', async (req, res) => {
   try {
     const userId = req.user.id;
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 5000);
     const result = await db.query(
       `SELECT t.*, a.account_name
        FROM trades t
@@ -498,17 +498,26 @@ router.post('/webhook', async (req, res) => {
     if (!rawDeals.length) {
       return res.status(400).json({ error: 'Empty webhook payload' });
     }
+    if (rawDeals.length > 200) {
+      return res.status(400).json({ error: 'Batch size exceeds 200 deals. Split into smaller batches.' });
+    }
 
     const client = await db.pool.connect();
     let synced = 0;
     let duplicates = 0;
+    let invalid = 0;
     const results = [];
     let lastAccount = '';
     let lastServer = '';
+    const isBulkBatch = rawDeals.length > 5;
+    const ownedAccountCache = new Map();
 
     try {
+      await client.query('BEGIN');
+
       for (const deal of rawDeals) {
         if (!deal || typeof deal !== 'object') {
+          invalid++;
           results.push({ ok: false, error: 'Invalid deal object' });
           continue;
         }
@@ -518,12 +527,15 @@ router.post('/webhook', async (req, res) => {
         const rawProfit = deal.profit;
 
         if (!ticket || !symbol || rawProfit === undefined || rawProfit === null || isNaN(Number(rawProfit))) {
-          await logBridgeEvent(userId, 'error', {
-            ticket,
-            symbol,
-            message: 'Rejected invalid deal payload (ticket, symbol, and numeric profit are required).',
-            payload: deal,
-          });
+          invalid++;
+          if (!isBulkBatch) {
+            await logBridgeEvent(userId, 'error', {
+              ticket,
+              symbol,
+              message: 'Rejected invalid deal payload (ticket, symbol, and numeric profit are required).',
+              payload: deal,
+            });
+          }
           results.push({ ticket, symbol, ok: false, error: 'ticket, symbol, and numeric profit are required' });
           continue;
         }
@@ -549,11 +561,14 @@ router.post('/webhook', async (req, res) => {
         if (deal.accountId !== undefined && deal.accountId !== null && deal.accountId !== '') {
           const parsedAccId = parseInt(deal.accountId, 10);
           if (!isNaN(parsedAccId)) {
-            const accCheck = await client.query(
-              'SELECT id FROM accounts WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL',
-              [parsedAccId, userId]
-            );
-            if (accCheck.rows[0]) targetAccountId = parsedAccId;
+            if (!ownedAccountCache.has(parsedAccId)) {
+              const accCheck = await client.query(
+                'SELECT id FROM accounts WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL',
+                [parsedAccId, userId]
+              );
+              ownedAccountCache.set(parsedAccId, Boolean(accCheck.rows[0]));
+            }
+            if (ownedAccountCache.get(parsedAccId)) targetAccountId = parsedAccId;
           }
         }
 
@@ -598,20 +613,24 @@ router.post('/webhook', async (req, res) => {
 
         if (insertRes.rows[0]) {
           synced++;
-          await logBridgeEvent(userId, 'deal_synced', {
-            ticket,
-            symbol,
-            message: `Synced ${tradeType} ${symbol} (${isNaN(lotSize) ? 0 : lotSize} lot) • P&L ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}`,
-            payload: { tradeId: insertRes.rows[0].id, pnl, commission, entryPrice, exitPrice },
-          });
+          if (!isBulkBatch) {
+            await logBridgeEvent(userId, 'deal_synced', {
+              ticket,
+              symbol,
+              message: `Synced ${tradeType} ${symbol} (${isNaN(lotSize) ? 0 : lotSize} lot) • P&L ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}`,
+              payload: { tradeId: insertRes.rows[0].id, pnl, commission, entryPrice, exitPrice },
+            });
+          }
           results.push({ ticket, symbol, ok: true, status: 'synced', tradeId: insertRes.rows[0].id });
         } else {
           duplicates++;
-          await logBridgeEvent(userId, 'duplicate_skipped', {
-            ticket,
-            symbol,
-            message: `Skipped duplicate deal ticket #${ticket} (${symbol}).`,
-          });
+          if (!isBulkBatch) {
+            await logBridgeEvent(userId, 'duplicate_skipped', {
+              ticket,
+              symbol,
+              message: `Skipped duplicate deal ticket #${ticket} (${symbol}).`,
+            });
+          }
           results.push({ ticket, symbol, ok: true, status: 'duplicate' });
         }
       }
@@ -627,6 +646,18 @@ router.post('/webhook', async (req, res) => {
          WHERE user_id = $5`,
         [synced, lastAccount, lastServer, lastServer ? extractBrokerName(lastServer) : '', userId]
       );
+
+      await client.query('COMMIT');
+
+      if (isBulkBatch) {
+        await logBridgeEvent(userId, synced > 0 ? 'deal_synced' : (invalid > 0 ? 'error' : 'duplicate_skipped'), {
+          message: `Batch sync: ${synced} new deal(s) added, ${duplicates} duplicate(s) skipped${invalid ? `, ${invalid} invalid` : ''}.`,
+          payload: { batchSize: rawDeals.length, synced, duplicates, invalid, account: lastAccount, server: lastServer },
+        });
+      }
+    } catch (txErr) {
+      await client.query('ROLLBACK');
+      throw txErr;
     } finally {
       client.release();
     }

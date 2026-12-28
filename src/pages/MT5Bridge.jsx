@@ -2,9 +2,9 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Wifi, WifiOff, RefreshCw, Download, Copy, Check, Eye, EyeOff,
-  Shield, Terminal, Activity, Pause, Play, KeyRound, Send, Trash2,
+  Terminal, Activity, Pause, Play, KeyRound, Send, Trash2,
   Upload, AlertTriangle, CheckCircle2, Clock, Search, Server,
-  Code, Loader, Info, Zap, RotateCcw, Database
+  Code, Loader, Zap, RotateCcw, Database, ChevronDown, ChevronUp
 } from 'lucide-react';
 import { mt5 as mt5Api, accounts as accountsApi } from '../services/api';
 import { useTrades } from '../contexts/TradeContext';
@@ -22,8 +22,7 @@ function formatRelativeTime(dateInput) {
   if (min < 60) return `${min}m ago`;
   const hr = Math.floor(min / 60);
   if (hr < 24) return `${hr}h ago`;
-  const days = Math.floor(hr / 24);
-  return `${days}d ago`;
+  return `${Math.floor(hr / 24)}d ago`;
 }
 
 function formatDateTime(dateInput) {
@@ -52,10 +51,9 @@ function formatMoney(val, currency = 'USD') {
 function buildSamplePayload() {
   const now = new Date();
   const entry = new Date(now.getTime() - 45 * 60 * 1000);
-  const ticket = String(Math.floor(10000000 + Math.random() * 89999999));
   return JSON.stringify(
     {
-      ticket,
+      ticket: String(Math.floor(10000000 + Math.random() * 89999999)),
       account: '50123456',
       server: 'ICMarketsSC-Demo',
       symbol: 'EURUSD',
@@ -79,9 +77,9 @@ function buildSamplePayload() {
 
 const LOG_META = {
   deal_synced: { label: 'SYNCED', color: 'var(--profit)', bg: 'var(--profit-soft)', border: 'var(--profit-border)' },
-  duplicate_skipped: { label: 'DUPLICATE', color: 'var(--warn)', bg: 'var(--warn-soft)', border: 'var(--border)' },
-  heartbeat: { label: 'HEARTBEAT', color: 'var(--info)', bg: 'var(--info-soft)', border: 'var(--border)' },
-  test_ping: { label: 'SELF-TEST', color: 'var(--accent)', bg: 'var(--accent-soft)', border: 'var(--border-accent)' },
+  duplicate_skipped: { label: 'SKIPPED', color: 'var(--warn)', bg: 'var(--warn-soft)', border: 'var(--border)' },
+  heartbeat: { label: 'ONLINE', color: 'var(--info)', bg: 'var(--info-soft)', border: 'var(--border)' },
+  test_ping: { label: 'TEST', color: 'var(--accent)', bg: 'var(--accent-soft)', border: 'var(--border-accent)' },
   token_rotated: { label: 'TOKEN', color: 'var(--warn)', bg: 'var(--warn-soft)', border: 'var(--border)' },
   error: { label: 'ERROR', color: 'var(--loss)', bg: 'var(--loss-soft)', border: 'var(--loss-border)' },
 };
@@ -95,7 +93,7 @@ const cardStyle = {
 };
 
 const labelStyle = {
-  fontSize: '0.72rem',
+  fontSize: '0.7rem',
   fontWeight: 600,
   textTransform: 'uppercase',
   letterSpacing: '0.06em',
@@ -106,7 +104,7 @@ const monoInputStyle = {
   width: '100%',
   fontFamily: 'var(--font-mono)',
   fontSize: '0.78rem',
-  padding: '10px 12px',
+  padding: '9px 12px',
   borderRadius: 'var(--r-md)',
   background: 'var(--bg-tertiary)',
   border: '1px solid var(--border-mid)',
@@ -134,12 +132,12 @@ const btnPrimaryStyle = {
   display: 'inline-flex',
   alignItems: 'center',
   gap: '6px',
-  padding: '8px 15px',
+  padding: '9px 16px',
   borderRadius: 'var(--r-md)',
   border: 'none',
   background: 'var(--accent)',
   color: '#fff',
-  fontSize: '0.78rem',
+  fontSize: '0.8rem',
   fontWeight: 600,
   cursor: 'pointer',
   whiteSpace: 'nowrap',
@@ -150,9 +148,10 @@ export default function MT5Bridge() {
   const { user } = useAuth();
   const { fetchTrades, fetchAnalytics, importTrades } = useTrades();
 
-  const [activeTab, setActiveTab] = useState('setup');
+  const [activeTab, setActiveTab] = useState('connect');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [showCredentials, setShowCredentials] = useState(false);
 
   const [config, setConfig] = useState(null);
   const [accountsList, setAccountsList] = useState([]);
@@ -203,16 +202,15 @@ export default function MT5Bridge() {
         mt5Api.bridgeConfig(),
         accountsApi.list().catch(() => []),
         mt5Api.bridgeLogs(60).catch(() => ({ logs: [] })),
-        mt5Api.bridgeTrades(150).catch(() => ({ trades: [] })),
+        mt5Api.bridgeTrades(5000).catch(() => ({ trades: [] })),
       ]);
       setConfig(cfgRes);
       setSelectedAccountId(cfgRes?.accountId ? String(cfgRes.accountId) : '');
-      const normalizedAccounts = Array.isArray(accRes) ? accRes : accRes?.accounts || [];
-      setAccountsList(normalizedAccounts);
+      setAccountsList(Array.isArray(accRes) ? accRes : accRes?.accounts || []);
       setLogs(logsRes?.logs || []);
       setSyncedTrades(tradesRes?.trades || []);
     } catch (err) {
-      notify('error', err.message || 'Failed to load MT5 Bridge data.');
+      notify('error', err.message || 'Failed to load MT5 Bridge.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -225,9 +223,7 @@ export default function MT5Bridge() {
 
   useEffect(() => {
     if (!autoRefreshLogs) return;
-    const id = setInterval(() => {
-      loadAll(false);
-    }, 15000);
+    const id = setInterval(() => loadAll(false), 15000);
     return () => clearInterval(id);
   }, [autoRefreshLogs, loadAll]);
 
@@ -256,17 +252,12 @@ export default function MT5Bridge() {
       const updated = await mt5Api.updateBridgeConfig(payload);
       setConfig(updated);
       setSelectedAccountId(updated.accountId ? String(updated.accountId) : '');
-      notify('success', 'MT5 Bridge settings saved.');
+      notify('success', 'Bridge settings saved.');
     } catch (err) {
-      notify('error', err.message || 'Failed to save bridge settings.');
+      notify('error', err.message || 'Failed to save settings.');
     } finally {
       setSavingConfig(false);
     }
-  };
-
-  const handleToggleAutoSync = async () => {
-    if (!config) return;
-    await handleSaveConfig({ autoSyncEnabled: !config.autoSyncEnabled });
   };
 
   const handleRotateToken = async () => {
@@ -276,7 +267,7 @@ export default function MT5Bridge() {
       setConfig(updated);
       setConfirmRotate(false);
       setShowToken(true);
-      notify('success', 'New API token generated. Update InpApiToken in your MT5 EA.');
+      notify('success', 'Token rotated. Re-download the EA file so it uses the new token.');
       const logsRes = await mt5Api.bridgeLogs(60).catch(() => null);
       if (logsRes) setLogs(logsRes.logs || []);
     } catch (err) {
@@ -290,11 +281,11 @@ export default function MT5Bridge() {
     setTestingPing(true);
     try {
       const res = await mt5Api.testBridge();
-      notify('success', res.message || 'Bridge self-test passed.');
+      notify('success', res.message || 'Bridge pipeline ready.');
       const logsRes = await mt5Api.bridgeLogs(60).catch(() => null);
       if (logsRes) setLogs(logsRes.logs || []);
     } catch (err) {
-      notify('error', err.message || 'Bridge self-test failed.');
+      notify('error', err.message || 'Bridge test failed.');
     } finally {
       setTestingPing(false);
     }
@@ -313,7 +304,7 @@ export default function MT5Bridge() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      notify('success', 'Downloaded TradingJournal_MT5_Bridge.mq5 pre-configured with your URL & token.');
+      notify('success', 'Downloaded TradingJournal_MT5_Bridge.mq5 (v3.1 — syncs all history & live closes).');
     } catch (err) {
       notify('error', err.message || 'Failed to download EA script.');
     } finally {
@@ -326,7 +317,7 @@ export default function MT5Bridge() {
     try {
       const scriptText = await mt5Api.downloadEaScript();
       await navigator.clipboard.writeText(scriptText);
-      notify('success', 'MQL5 Expert Advisor source copied to clipboard.');
+      notify('success', 'MQL5 EA source copied to clipboard.');
     } catch (err) {
       notify('error', err.message || 'Failed to copy EA source.');
     } finally {
@@ -339,7 +330,7 @@ export default function MT5Bridge() {
       await mt5Api.clearBridgeLogs();
       setLogs([]);
       setConfirmClearLogs(false);
-      notify('success', 'Bridge activity logs cleared.');
+      notify('success', 'Logs cleared.');
     } catch (err) {
       notify('error', err.message || 'Failed to clear logs.');
     }
@@ -360,7 +351,7 @@ export default function MT5Bridge() {
     try {
       const res = await mt5Api.sendWebhookTest(config?.apiToken, parsed);
       setWebhookResponse({ ok: true, status: 200, latencyMs: Date.now() - start, body: res });
-      notify('success', res.message || 'Webhook processed successfully.');
+      notify('success', res.message || 'Webhook processed.');
       await Promise.all([loadAll(false), fetchTrades?.(), fetchAnalytics?.()]);
     } catch (err) {
       setWebhookResponse({ ok: false, status: 'Error', latencyMs: Date.now() - start, body: { error: err.message } });
@@ -393,7 +384,7 @@ export default function MT5Bridge() {
       const parsed = await parseMT5CSV(file);
       if (!parsed.length) {
         setCsvStatus('error');
-        setCsvMessage('No valid closed trades detected in this CSV.');
+        setCsvMessage('No valid closed trades found in this file.');
         return;
       }
       setCsvMessage(`Importing ${parsed.length} trades...`);
@@ -441,7 +432,7 @@ export default function MT5Bridge() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `mt5-bridge-trades-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `mt5-trades-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -449,12 +440,12 @@ export default function MT5Bridge() {
   const statusMeta = useMemo(() => {
     if (!config) return { label: 'Loading', color: 'var(--text-muted)', bg: 'var(--bg-tertiary)', icon: <Loader size={13} /> };
     if (!config.autoSyncEnabled) {
-      return { label: 'Sync Paused', color: 'var(--warn)', bg: 'var(--warn-soft)', icon: <Pause size={13} /> };
+      return { label: 'Paused', color: 'var(--warn)', bg: 'var(--warn-soft)', icon: <Pause size={13} /> };
     }
     if (config.online) {
-      return { label: 'EA Online', color: 'var(--profit)', bg: 'var(--profit-soft)', icon: <Wifi size={13} /> };
+      return { label: 'Connected', color: 'var(--profit)', bg: 'var(--profit-soft)', icon: <Wifi size={13} /> };
     }
-    return { label: 'Waiting for EA', color: 'var(--info)', bg: 'var(--info-soft)', icon: <WifiOff size={13} /> };
+    return { label: 'Waiting for MT5', color: 'var(--info)', bg: 'var(--info-soft)', icon: <WifiOff size={13} /> };
   }, [config]);
 
   const totalSyncedNetPnl = useMemo(
@@ -465,108 +456,98 @@ export default function MT5Bridge() {
   const maskedToken = config?.apiToken
     ? showToken
       ? config.apiToken
-      : `${config.apiToken.slice(0, 11)}${'•'.repeat(26)}${config.apiToken.slice(-4)}`
+      : `${config.apiToken.slice(0, 11)}${'•'.repeat(24)}${config.apiToken.slice(-4)}`
     : '';
 
-  const tabs = [
-    { id: 'setup', label: 'Bridge Setup', icon: <Terminal size={14} /> },
-    { id: 'trades', label: `Synced Trades (${syncedTrades.length})`, icon: <Activity size={14} /> },
-    { id: 'logs', label: `Activity Logs (${logs.length})`, icon: <Server size={14} /> },
-    { id: 'tester', label: 'Webhook Tester', icon: <Send size={14} /> },
-    { id: 'csv', label: 'CSV Import', icon: <Upload size={14} /> },
-  ];
-
   const linkedAccount = accountsList.find((a) => String(a.id) === String(config?.accountId || ''));
+
+  const tabs = [
+    { id: 'connect', label: 'Connect MT5', icon: <Wifi size={14} /> },
+    { id: 'trades', label: `Synced Trades (${syncedTrades.length})`, icon: <Activity size={14} /> },
+    { id: 'logs', label: `Logs (${logs.length})`, icon: <Server size={14} /> },
+    { id: 'tools', label: 'Test & CSV Import', icon: <Terminal size={14} /> },
+  ];
 
   if (loading) {
     return (
       <div style={{ padding: '48px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', color: 'var(--text-tertiary)' }}>
         <Loader size={24} style={{ animation: 'spin 1s linear infinite', color: 'var(--accent)' }} />
-        <span style={{ fontSize: '0.85rem' }}>Loading MT5 Bridge configuration...</span>
+        <span style={{ fontSize: '0.85rem' }}>Loading MT5 Bridge...</span>
       </div>
     );
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', maxWidth: '1240px', margin: '0 auto', paddingBottom: '32px' }}>
-      {/* Header Banner */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px', maxWidth: '1120px', margin: '0 auto', paddingBottom: '36px' }}>
+      {/* Clean Header */}
       <div style={{ ...cardStyle, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
           <div style={{
-            width: '46px', height: '46px', borderRadius: 'var(--r-lg)',
+            width: '44px', height: '44px', borderRadius: 'var(--r-lg)',
             background: 'var(--accent-soft)', border: '1px solid var(--border-accent)',
             display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent)',
           }}>
-            <Wifi size={22} />
+            <Wifi size={20} />
           </div>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <h1 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>
-                MetaTrader 5 Bridge
+              <h1 style={{ fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>
+                MT5 Bridge
               </h1>
               <span style={{
                 display: 'inline-flex', alignItems: 'center', gap: '6px',
-                padding: '4px 10px', borderRadius: 'var(--r-full)',
-                fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.02em',
+                padding: '3px 10px', borderRadius: 'var(--r-full)',
+                fontSize: '0.7rem', fontWeight: 700,
                 color: statusMeta.color, background: statusMeta.bg,
                 border: '1px solid var(--border)',
               }}>
                 {statusMeta.icon}
                 {statusMeta.label}
               </span>
-              {config?.localMode && (
-                <span style={{
-                  display: 'inline-flex', alignItems: 'center', gap: '4px',
-                  padding: '3px 8px', borderRadius: 'var(--r-full)',
-                  fontSize: '0.68rem', fontWeight: 600,
-                  color: 'var(--warn)', background: 'var(--warn-soft)',
-                  border: '1px solid var(--border)',
-                }}>
-                  <Database size={11} /> Local Mode
-                </span>
-              )}
             </div>
-            <p style={{ margin: '4px 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-              Auto-sync closed MT5 deals and live account telemetry via Expert Advisor WebRequest webhooks with ticket deduplication.
+            <p style={{ margin: '3px 0 0', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+              Automatically brings all past and live MetaTrader 5 trades straight into your journal with no duplicates.
             </p>
           </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <button
-            style={btnSecondaryStyle}
-            onClick={handleTestPing}
-            disabled={testingPing}
-          >
-            {testingPing ? <Loader size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Zap size={14} />}
-            Test Ping
-          </button>
-          <button
-            style={btnSecondaryStyle}
-            onClick={() => loadAll(false)}
-            disabled={refreshing}
-          >
+          <button style={btnSecondaryStyle} onClick={() => loadAll(false)} disabled={refreshing}>
             <RefreshCw size={14} style={{ animation: refreshing ? 'spin 1s linear infinite' : 'none' }} />
             Refresh
           </button>
-          <button
-            style={btnPrimaryStyle}
-            onClick={handleDownloadEa}
-            disabled={downloadingEa}
-          >
+          <button style={btnPrimaryStyle} onClick={handleDownloadEa} disabled={downloadingEa}>
             {downloadingEa ? <Loader size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Download size={14} />}
-            Download EA (.mq5)
+            Download MT5 Bridge (.mq5)
           </button>
         </div>
       </div>
 
-      {/* Inline Feedback Banner */}
+      {/* Honest Local Mode notice */}
+      {config?.localMode && (
+        <div style={{
+          padding: '10px 14px', borderRadius: 'var(--r-md)',
+          display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap',
+          fontSize: '0.78rem', color: 'var(--warn)',
+          background: 'var(--warn-soft)', border: '1px solid var(--border)',
+        }}>
+          <Database size={15} style={{ flexShrink: 0 }} />
+          <span>
+            You are viewing <strong>Local Browser Mode</strong> (offline). Live MetaTrader 5 webhooks require your backend server — run your server locally or open{' '}
+            <a href="https://trading-journal-kappa-eight.vercel.app/#/mt5-bridge" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+              trading-journal-kappa-eight.vercel.app
+            </a>.
+          </span>
+        </div>
+      )}
+
+      {/* Feedback Banner */}
       <AnimatePresence>
         {banner && (
           <motion.div
-            initial={{ opacity: 0, y: -8 }}
+            initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
+            exit={{ opacity: 0, y: -6 }}
             style={{
               padding: '10px 14px',
               borderRadius: 'var(--r-md)',
@@ -586,50 +567,50 @@ export default function MT5Bridge() {
         )}
       </AnimatePresence>
 
-      {/* KPI Row */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+      {/* 4 Compact Status Metrics */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
         <div style={cardStyle}>
           <div style={labelStyle}>Last Heartbeat</div>
-          <div style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: '6px' }}>
+          <div style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: '6px' }}>
             {formatRelativeTime(config?.lastHeartbeatAt)}
           </div>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-tertiary)', marginTop: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {config?.lastServer ? `${config.lastServer} ${config.lastAccountLogin ? `(#${config.lastAccountLogin})` : ''}` : 'Attach EA in MT5 to stream telemetry'}
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)', marginTop: '3px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {config?.lastServer ? `${config.lastServer}${config.lastAccountLogin ? ` (#${config.lastAccountLogin})` : ''}` : 'No MT5 terminal connected yet'}
           </div>
         </div>
 
         <div style={cardStyle}>
-          <div style={labelStyle}>Synced MT5 Deals</div>
-          <div style={{ fontSize: '1.2rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', marginTop: '6px' }}>
+          <div style={labelStyle}>Trades Synced</div>
+          <div style={{ fontSize: '1.15rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', marginTop: '6px' }}>
             {syncedTrades.length}
           </div>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-tertiary)', marginTop: '4px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)', marginTop: '3px' }}>
             Last sync: {formatRelativeTime(config?.lastSyncAt)}
           </div>
         </div>
 
         <div style={cardStyle}>
-          <div style={labelStyle}>MT5 Balance / Equity</div>
-          <div style={{ fontSize: '1.2rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', marginTop: '6px' }}>
+          <div style={labelStyle}>Equity / Balance</div>
+          <div style={{ fontSize: '1.15rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', marginTop: '6px' }}>
             {config?.lastEquity !== null && config?.lastEquity !== undefined
               ? formatMoney(config.lastEquity, config.lastCurrency)
               : linkedAccount
                 ? formatMoney(linkedAccount.currentBalance ?? linkedAccount.startingBalance, linkedAccount.currency)
                 : '—'}
           </div>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-tertiary)', marginTop: '4px' }}>
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)', marginTop: '3px' }}>
             {config?.lastBalance !== null && config?.lastBalance !== undefined
-              ? `Balance ${formatMoney(config.lastBalance, config.lastCurrency)} • ${config.lastOpenPositions || 0} open`
+              ? `Bal ${formatMoney(config.lastBalance, config.lastCurrency)} • ${config.lastOpenPositions || 0} open`
               : linkedAccount
-                ? `Linked: ${linkedAccount.accountName}`
-                : 'No MT5 heartbeat or account linked yet'}
+                ? linkedAccount.accountName
+                : 'Link an account below'}
           </div>
         </div>
 
         <div style={cardStyle}>
           <div style={labelStyle}>MT5 Net P&amp;L</div>
           <div style={{
-            fontSize: '1.2rem',
+            fontSize: '1.15rem',
             fontWeight: 700,
             fontFamily: 'var(--font-mono)',
             color: totalSyncedNetPnl > 0 ? 'var(--profit)' : totalSyncedNetPnl < 0 ? 'var(--loss)' : 'var(--text-primary)',
@@ -637,13 +618,13 @@ export default function MT5Bridge() {
           }}>
             {totalSyncedNetPnl >= 0 ? '+' : ''}{formatMoney(totalSyncedNetPnl)}
           </div>
-          <div style={{ fontSize: '0.73rem', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            Across {syncedTrades.length} synced trade{syncedTrades.length === 1 ? '' : 's'}
+          <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)', marginTop: '3px' }}>
+            {syncedTrades.length} closed deal{syncedTrades.length === 1 ? '' : 's'}
           </div>
         </div>
       </div>
 
-      {/* Navigation Tabs */}
+      {/* Tabs */}
       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', borderBottom: '1px solid var(--border)', paddingBottom: '10px' }}>
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
@@ -655,7 +636,7 @@ export default function MT5Bridge() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '6px',
-                padding: '8px 14px',
+                padding: '7px 14px',
                 borderRadius: 'var(--r-md)',
                 border: active ? '1px solid var(--border-accent)' : '1px solid transparent',
                 background: active ? 'var(--accent-soft)' : 'transparent',
@@ -663,7 +644,6 @@ export default function MT5Bridge() {
                 fontSize: '0.8rem',
                 fontWeight: active ? 700 : 500,
                 cursor: 'pointer',
-                transition: 'all var(--t-fast)',
               }}
             >
               {tab.icon}
@@ -673,141 +653,49 @@ export default function MT5Bridge() {
         })}
       </div>
 
-      {/* ─── TAB 1: BRIDGE SETUP ─── */}
-      {activeTab === 'setup' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '16px' }}>
-          {/* Credentials & Endpoints */}
-          <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <KeyRound size={16} style={{ color: 'var(--accent)' }} />
-                <h2 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Endpoints &amp; Bridge Token
+      {/* ─── TAB 1: CONNECT MT5 (NEAT 3-STEP FLOW) ─── */}
+      {activeTab === 'connect' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '14px' }}>
+            {/* Step 1 */}
+            <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span style={{
+                  width: '26px', height: '26px', borderRadius: 'var(--r-full)',
+                  background: 'var(--accent)', color: '#fff',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: '0.78rem', fontWeight: 800, flexShrink: 0,
+                }}>1</span>
+                <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Choose Journal Account
                 </h2>
               </div>
-              <span style={{ fontSize: '0.7rem', color: 'var(--text-tertiary)' }}>Header: X-MT5-Token</span>
-            </div>
 
-            {/* Webhook URL */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={labelStyle}>Closed Deals Webhook URL</span>
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <input readOnly value={config?.webhookUrl || ''} style={monoInputStyle} />
-                <button style={btnSecondaryStyle} onClick={() => handleCopy('webhook', config?.webhookUrl)}>
-                  {copiedKey === 'webhook' ? <Check size={14} style={{ color: 'var(--profit)' }} /> : <Copy size={14} />}
+              <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                Pick which account receives your MT5 trades. You can pause or resume syncing anytime.
+              </p>
+
+              <select
+                value={selectedAccountId}
+                onChange={(e) => setSelectedAccountId(e.target.value)}
+                style={{ ...monoInputStyle, fontFamily: 'inherit' }}
+              >
+                <option value="">Unassigned (general journal)</option>
+                {accountsList.map((acc) => (
+                  <option key={acc.id} value={String(acc.id)}>
+                    {acc.accountName} ({acc.accountType})
+                  </option>
+                ))}
+              </select>
+
+              <div style={{ display: 'flex', gap: '8px', marginTop: 'auto', flexWrap: 'wrap' }}>
+                <button style={{ ...btnPrimaryStyle, flex: 1, justifyContent: 'center' }} onClick={() => handleSaveConfig()} disabled={savingConfig}>
+                  {savingConfig ? <Loader size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Check size={14} />}
+                  Save Account
                 </button>
-              </div>
-            </div>
-
-            {/* Heartbeat URL */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={labelStyle}>Heartbeat Status URL</span>
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <input readOnly value={config?.heartbeatUrl || ''} style={monoInputStyle} />
-                <button style={btnSecondaryStyle} onClick={() => handleCopy('heartbeat', config?.heartbeatUrl)}>
-                  {copiedKey === 'heartbeat' ? <Check size={14} style={{ color: 'var(--profit)' }} /> : <Copy size={14} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Personal API Token */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span style={labelStyle}>Personal MT5 Bridge API Token</span>
-              <div style={{ display: 'flex', gap: '6px' }}>
-                <input readOnly value={maskedToken} style={monoInputStyle} />
-                <button style={btnSecondaryStyle} onClick={() => setShowToken((v) => !v)} title={showToken ? 'Hide token' : 'Reveal token'}>
-                  {showToken ? <EyeOff size={14} /> : <Eye size={14} />}
-                </button>
-                <button style={btnSecondaryStyle} onClick={() => handleCopy('token', config?.apiToken)} title="Copy token">
-                  {copiedKey === 'token' ? <Check size={14} style={{ color: 'var(--profit)' }} /> : <Copy size={14} />}
-                </button>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginTop: '2px' }}>
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>
-                  Keep this token secret. Anyone with it can submit deals to your journal.
-                </span>
-                {!confirmRotate ? (
-                  <button
-                    onClick={() => setConfirmRotate(true)}
-                    style={{
-                      background: 'none', border: 'none', padding: 0, cursor: 'pointer',
-                      fontSize: '0.72rem', fontWeight: 600, color: 'var(--warn)',
-                      display: 'inline-flex', alignItems: 'center', gap: '4px',
-                    }}
-                  >
-                    <RotateCcw size={12} /> Rotate Token
-                  </button>
-                ) : (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <button
-                      onClick={handleRotateToken}
-                      disabled={rotating}
-                      style={{ ...btnPrimaryStyle, background: 'var(--warn)', color: '#111', padding: '4px 10px', fontSize: '0.72rem' }}
-                    >
-                      {rotating ? 'Rotating...' : 'Confirm Rotate'}
-                    </button>
-                    <button
-                      onClick={() => setConfirmRotate(false)}
-                      style={{ ...btnSecondaryStyle, padding: '4px 10px', fontSize: '0.72rem' }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div style={{ height: '1px', background: 'var(--border)' }} />
-
-            {/* Routing & Auto-sync settings */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <span style={labelStyle}>Target Journal Account</span>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <select
-                    value={selectedAccountId}
-                    onChange={(e) => setSelectedAccountId(e.target.value)}
-                    style={{ ...monoInputStyle, fontFamily: 'inherit', flex: '1 1 200px' }}
-                  >
-                    <option value="">Unassigned (no specific account)</option>
-                    {accountsList.map((acc) => (
-                      <option key={acc.id} value={String(acc.id)}>
-                        {acc.accountName} ({acc.accountType}) — {formatMoney(acc.currentBalance ?? acc.startingBalance, acc.currency)}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    style={btnPrimaryStyle}
-                    onClick={() => handleSaveConfig()}
-                    disabled={savingConfig}
-                  >
-                    {savingConfig ? <Loader size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Check size={14} />}
-                    Save
-                  </button>
-                </div>
-              </div>
-
-              <div style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px',
-                padding: '12px', borderRadius: 'var(--r-md)',
-                background: 'var(--bg-tertiary)', border: '1px solid var(--border)',
-              }}>
-                <div>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                    Incoming Webhook Sync
-                  </div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>
-                    {config?.autoSyncEnabled
-                      ? 'Closed MT5 deals are logged automatically and deduplicated by ticket.'
-                      : 'Paused — incoming EA deals are ignored until resumed.'}
-                  </div>
-                </div>
                 <button
-                  style={{
-                    ...btnSecondaryStyle,
-                    color: config?.autoSyncEnabled ? 'var(--warn)' : 'var(--profit)',
-                  }}
-                  onClick={handleToggleAutoSync}
+                  style={{ ...btnSecondaryStyle, color: config?.autoSyncEnabled ? 'var(--warn)' : 'var(--profit)' }}
+                  onClick={() => handleSaveConfig({ autoSyncEnabled: !config?.autoSyncEnabled })}
                   disabled={savingConfig}
                 >
                   {config?.autoSyncEnabled ? <Pause size={14} /> : <Play size={14} />}
@@ -815,91 +703,160 @@ export default function MT5Bridge() {
                 </button>
               </div>
             </div>
-          </div>
 
-          {/* EA Script & Setup Guide */}
-          <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Shield size={16} style={{ color: 'var(--profit)' }} />
-                <h2 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  MetaTrader 5 EA Setup Guide
+            {/* Step 2 */}
+            <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span style={{
+                  width: '26px', height: '26px', borderRadius: 'var(--r-full)',
+                  background: 'var(--accent)', color: '#fff',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: '0.78rem', fontWeight: 800, flexShrink: 0,
+                }}>2</span>
+                <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Download &amp; Whitelist URL
                 </h2>
               </div>
-              <button style={btnSecondaryStyle} onClick={handleCopyEaSource} disabled={copyingEa}>
-                {copyingEa ? <Loader size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Code size={13} />}
-                Copy MQL5 Code
-              </button>
+
+              <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                Your EA file already contains your token &amp; URL and uploads <strong>all MT5 history</strong> on startup in batches.
+              </p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                <span style={labelStyle}>Add this URL in MT5 → Tools → Options → Expert Advisors</span>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <input readOnly value={config?.origin || ''} style={monoInputStyle} />
+                  <button style={btnSecondaryStyle} onClick={() => handleCopy('origin', config?.origin)} title="Copy URL">
+                    {copiedKey === 'origin' ? <Check size={14} style={{ color: 'var(--profit)' }} /> : <Copy size={14} />}
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', marginTop: 'auto', flexWrap: 'wrap' }}>
+                <button style={{ ...btnPrimaryStyle, flex: 1, justifyContent: 'center' }} onClick={handleDownloadEa} disabled={downloadingEa}>
+                  {downloadingEa ? <Loader size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Download size={14} />}
+                  Download .mq5
+                </button>
+                <button style={btnSecondaryStyle} onClick={handleCopyEaSource} disabled={copyingEa} title="Copy MQL5 Source">
+                  {copyingEa ? <Loader size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Code size={14} />}
+                  Copy
+                </button>
+              </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {[
-                {
-                  step: '1',
-                  title: 'Download your pre-configured EA',
-                  desc: 'Click "Download EA (.mq5)" above. It already includes your live Webhook URL, Heartbeat URL, and personal token.',
-                },
-                {
-                  step: '2',
-                  title: 'Place inside MT5 Experts folder',
-                  desc: 'In MetaTrader 5, click File → Open Data Folder, then copy TradingJournal_MT5_Bridge.mq5 into MQL5\\Experts\\.',
-                },
-                {
-                  step: '3',
-                  title: 'Compile in MetaEditor',
-                  desc: 'Open the file in MetaEditor (F4) and press F7 to compile into TradingJournal_MT5_Bridge.ex5 with 0 errors.',
-                },
-                {
-                  step: '4',
-                  title: 'Whitelist the server origin for WebRequest',
-                  desc: `Go to Tools → Options → Expert Advisors, check "Allow WebRequest for listed URL", and add: ${config?.origin || 'http://localhost:3001'}`,
-                },
-                {
-                  step: '5',
-                  title: 'Attach to any chart & turn on Algo Trading',
-                  desc: 'Drag the EA onto any chart, enable Algo Trading, and check the Experts tab. Your status above turns "EA Online" within seconds.',
-                },
-              ].map((item) => (
-                <div
-                  key={item.step}
-                  style={{
-                    display: 'flex',
-                    gap: '12px',
-                    padding: '10px 12px',
-                    borderRadius: 'var(--r-md)',
-                    background: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border)',
-                  }}
-                >
-                  <div style={{
-                    width: '24px', height: '24px', borderRadius: 'var(--r-full)',
-                    background: 'var(--accent-soft)', color: 'var(--accent)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: '0.72rem', fontWeight: 800, flexShrink: 0,
-                  }}>
-                    {item.step}
+            {/* Step 3 */}
+            <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span style={{
+                  width: '26px', height: '26px', borderRadius: 'var(--r-full)',
+                  background: 'var(--accent)', color: '#fff',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: '0.78rem', fontWeight: 800, flexShrink: 0,
+                }}>3</span>
+                <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Attach in MetaTrader 5
+                </h2>
+              </div>
+
+              <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.75 }}>
+                <li>Copy file into <code style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem' }}>MQL5\Experts\</code></li>
+                <li>Open in MetaEditor (<strong style={{ color: 'var(--text-primary)' }}>F4</strong>) → Compile (<strong style={{ color: 'var(--text-primary)' }}>F7</strong>)</li>
+                <li>Drag onto any chart &amp; turn ON <strong style={{ color: 'var(--text-primary)' }}>Algo Trading</strong></li>
+              </ul>
+
+              <div style={{ display: 'flex', gap: '8px', marginTop: 'auto', flexWrap: 'wrap' }}>
+                <button style={{ ...btnSecondaryStyle, flex: 1, justifyContent: 'center' }} onClick={handleTestPing} disabled={testingPing}>
+                  {testingPing ? <Loader size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Zap size={14} />}
+                  Test Server Pipeline
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Collapsible Credentials Drawer (keeps default screen extra neat) */}
+          <div style={{ ...cardStyle, padding: '14px 20px' }}>
+            <button
+              onClick={() => setShowCredentials((v) => !v)}
+              style={{
+                width: '100%', background: 'none', border: 'none', padding: 0,
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                cursor: 'pointer', color: 'var(--text-primary)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.86rem', fontWeight: 700 }}>
+                <KeyRound size={15} style={{ color: 'var(--accent)' }} />
+                Manual Webhook URL &amp; Personal API Token
+              </div>
+              {showCredentials ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
+
+            {showCredentials && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--border)' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    <span style={labelStyle}>Closed Deals Webhook</span>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <input readOnly value={config?.webhookUrl || ''} style={monoInputStyle} />
+                      <button style={btnSecondaryStyle} onClick={() => handleCopy('webhook', config?.webhookUrl)}>
+                        {copiedKey === 'webhook' ? <Check size={14} style={{ color: 'var(--profit)' }} /> : <Copy size={14} />}
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>{item.title}</div>
-                    <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: 1.45 }}>
-                      {item.desc}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    <span style={labelStyle}>Heartbeat Endpoint</span>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <input readOnly value={config?.heartbeatUrl || ''} style={monoInputStyle} />
+                      <button style={btnSecondaryStyle} onClick={() => handleCopy('heartbeat', config?.heartbeatUrl)}>
+                        {copiedKey === 'heartbeat' ? <Check size={14} style={{ color: 'var(--profit)' }} /> : <Copy size={14} />}
+                      </button>
                     </div>
                   </div>
                 </div>
-              ))}
-            </div>
 
-            <div style={{
-              display: 'flex', gap: '8px', alignItems: 'flex-start',
-              padding: '10px 12px', borderRadius: 'var(--r-md)',
-              background: 'var(--info-soft)', border: '1px solid var(--border)',
-              fontSize: '0.73rem', color: 'var(--text-secondary)', lineHeight: 1.45,
-            }}>
-              <Info size={14} style={{ color: 'var(--info)', flexShrink: 0, marginTop: '2px' }} />
-              <span>
-                The EA syncs both historical closing deals and new live closes using <strong style={{ color: 'var(--text-primary)' }}>WebRequest</strong>. Each MT5 deal ticket is uniquely indexed in PostgreSQL so repeated syncs never create duplicate trades.
-              </span>
-            </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  <span style={labelStyle}>Personal API Token (Header: X-MT5-Token)</span>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <input readOnly value={maskedToken} style={monoInputStyle} />
+                    <button style={btnSecondaryStyle} onClick={() => setShowToken((v) => !v)} title={showToken ? 'Hide' : 'Reveal'}>
+                      {showToken ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                    <button style={btnSecondaryStyle} onClick={() => handleCopy('token', config?.apiToken)} title="Copy token">
+                      {copiedKey === 'token' ? <Check size={14} style={{ color: 'var(--profit)' }} /> : <Copy size={14} />}
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginTop: '2px' }}>
+                    <span style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>
+                      Rotating invalidates the old token immediately.
+                    </span>
+                    {!confirmRotate ? (
+                      <button
+                        onClick={() => setConfirmRotate(true)}
+                        style={{
+                          background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+                          fontSize: '0.72rem', fontWeight: 600, color: 'var(--warn)',
+                          display: 'inline-flex', alignItems: 'center', gap: '4px',
+                        }}
+                      >
+                        <RotateCcw size={12} /> Rotate Token
+                      </button>
+                    ) : (
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <button
+                          onClick={handleRotateToken}
+                          disabled={rotating}
+                          style={{ ...btnPrimaryStyle, background: 'var(--warn)', color: '#111', padding: '4px 10px', fontSize: '0.72rem' }}
+                        >
+                          {rotating ? 'Rotating...' : 'Confirm'}
+                        </button>
+                        <button onClick={() => setConfirmRotate(false)} style={{ ...btnSecondaryStyle, padding: '4px 10px', fontSize: '0.72rem' }}>
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -908,12 +865,12 @@ export default function MT5Bridge() {
       {activeTab === 'trades' && (
         <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 240px', maxWidth: '340px', position: 'relative' }}>
+            <div style={{ display: 'flex', alignItems: 'center', flex: '1 1 240px', maxWidth: '340px', position: 'relative' }}>
               <Search size={14} style={{ position: 'absolute', left: '10px', color: 'var(--text-tertiary)' }} />
               <input
                 value={tradeSearch}
                 onChange={(e) => setTradeSearch(e.target.value)}
-                placeholder="Search symbol, ticket, notes..."
+                placeholder="Search symbol, ticket, account..."
                 style={{ ...monoInputStyle, fontFamily: 'inherit', paddingLeft: '32px' }}
               />
             </div>
@@ -938,23 +895,19 @@ export default function MT5Bridge() {
                 </button>
               ))}
               <button style={btnSecondaryStyle} onClick={handleExportCsv} disabled={!filteredTrades.length}>
-                <Download size={13} /> Export CSV
+                <Download size={13} /> Export
               </button>
             </div>
           </div>
 
           {filteredTrades.length === 0 ? (
             <div style={{ padding: '44px 16px', textAlign: 'center', color: 'var(--text-tertiary)' }}>
-              <Activity size={28} style={{ opacity: 0.45, marginBottom: '10px' }} />
-              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                No synced MT5 trades yet
-              </div>
-              <p style={{ fontSize: '0.78rem', margin: '6px auto 14px', maxWidth: '420px' }}>
-                Attach the MT5 Bridge Expert Advisor in MetaTrader 5, send a test deal in the Webhook Tester tab, or import an MT5 CSV report.
+              <Activity size={26} style={{ opacity: 0.45, marginBottom: '10px' }} />
+              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-primary)' }}>No synced MT5 trades yet</div>
+              <p style={{ fontSize: '0.78rem', margin: '6px auto 14px', maxWidth: '380px' }}>
+                Connect the MT5 Bridge EA to sync all historical and live trades automatically.
               </p>
-              <button style={btnPrimaryStyle} onClick={() => setActiveTab('setup')}>
-                Go to Bridge Setup
-              </button>
+              <button style={btnPrimaryStyle} onClick={() => setActiveTab('connect')}>Open Connect Guide</button>
             </div>
           ) : (
             <div style={{ overflowX: 'auto' }}>
@@ -975,6 +928,7 @@ export default function MT5Bridge() {
                 <tbody>
                   {filteredTrades.map((t) => {
                     const pnl = Number(t.pnl) || 0;
+                    const dp = t.symbol?.includes('JPY') ? 3 : t.symbol?.includes('XAU') ? 2 : 5;
                     return (
                       <tr key={t.id} style={{ borderBottom: '1px solid var(--border)' }}>
                         <td style={{ padding: '10px 8px', fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)' }}>
@@ -983,44 +937,30 @@ export default function MT5Bridge() {
                         <td style={{ padding: '10px 8px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                           {formatDateTime(t.exitTime || t.entryTime)}
                         </td>
-                        <td style={{ padding: '10px 8px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                          {t.symbol}
-                        </td>
+                        <td style={{ padding: '10px 8px', fontWeight: 700, color: 'var(--text-primary)' }}>{t.symbol}</td>
                         <td style={{ padding: '10px 8px' }}>
                           <span style={{
-                            padding: '2px 8px',
-                            borderRadius: 'var(--r-full)',
-                            fontSize: '0.69rem',
-                            fontWeight: 700,
+                            padding: '2px 8px', borderRadius: 'var(--r-full)', fontSize: '0.69rem', fontWeight: 700,
                             color: t.type === 'Long' ? 'var(--profit)' : 'var(--loss)',
                             background: t.type === 'Long' ? 'var(--profit-soft)' : 'var(--loss-soft)',
                           }}>
                             {t.type}
                           </span>
                         </td>
-                        <td style={{ padding: '10px 8px', fontFamily: 'var(--font-mono)' }}>
-                          {Number(t.lotSize || 0).toFixed(2)}
-                        </td>
+                        <td style={{ padding: '10px 8px', fontFamily: 'var(--font-mono)' }}>{Number(t.lotSize || 0).toFixed(2)}</td>
                         <td style={{ padding: '10px 8px', fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                          {Number(t.entryPrice || 0).toFixed(t.symbol?.includes('JPY') ? 3 : t.symbol?.includes('XAU') ? 2 : 5)}
-                          {' → '}
-                          {Number(t.exitPrice || 0).toFixed(t.symbol?.includes('JPY') ? 3 : t.symbol?.includes('XAU') ? 2 : 5)}
+                          {Number(t.entryPrice || 0).toFixed(dp)} → {Number(t.exitPrice || 0).toFixed(dp)}
                         </td>
                         <td style={{ padding: '10px 8px', fontFamily: 'var(--font-mono)', color: 'var(--text-tertiary)' }}>
                           {formatMoney(t.commission || 0)}
                         </td>
                         <td style={{
-                          padding: '10px 8px',
-                          fontFamily: 'var(--font-mono)',
-                          fontWeight: 700,
-                          textAlign: 'right',
+                          padding: '10px 8px', fontFamily: 'var(--font-mono)', fontWeight: 700, textAlign: 'right',
                           color: pnl > 0 ? 'var(--profit)' : pnl < 0 ? 'var(--loss)' : 'var(--text-primary)',
                         }}>
                           {pnl > 0 ? '+' : ''}{formatMoney(pnl)}
                         </td>
-                        <td style={{ padding: '10px 8px', color: 'var(--text-tertiary)' }}>
-                          {t.accountName || 'Unassigned'}
-                        </td>
+                        <td style={{ padding: '10px 8px', color: 'var(--text-tertiary)' }}>{t.accountName || 'Unassigned'}</td>
                       </tr>
                     );
                   })}
@@ -1031,48 +971,33 @@ export default function MT5Bridge() {
         </div>
       )}
 
-      {/* ─── TAB 3: ACTIVITY LOGS ─── */}
+      {/* ─── TAB 3: SYNC LOGS ─── */}
       {activeTab === 'logs' && (
         <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Clock size={16} style={{ color: 'var(--accent)' }} />
-              <h2 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Webhook &amp; Heartbeat Logs
-              </h2>
+              <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>Sync Activity</h2>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <button
-                style={{
-                  ...btnSecondaryStyle,
-                  color: autoRefreshLogs ? 'var(--profit)' : 'var(--text-secondary)',
-                }}
+                style={{ ...btnSecondaryStyle, color: autoRefreshLogs ? 'var(--profit)' : 'var(--text-secondary)' }}
                 onClick={() => setAutoRefreshLogs((v) => !v)}
               >
                 <RefreshCw size={13} />
-                Auto-refresh: {autoRefreshLogs ? 'On' : 'Off'}
+                Live: {autoRefreshLogs ? 'On' : 'Off'}
               </button>
               {!confirmClearLogs ? (
-                <button
-                  style={{ ...btnSecondaryStyle, color: 'var(--loss)' }}
-                  onClick={() => setConfirmClearLogs(true)}
-                  disabled={!logs.length}
-                >
-                  <Trash2 size={13} /> Clear Logs
+                <button style={{ ...btnSecondaryStyle, color: 'var(--loss)' }} onClick={() => setConfirmClearLogs(true)} disabled={!logs.length}>
+                  <Trash2 size={13} /> Clear
                 </button>
               ) : (
                 <div style={{ display: 'flex', gap: '6px' }}>
-                  <button
-                    style={{ ...btnPrimaryStyle, background: 'var(--loss)', padding: '6px 12px', fontSize: '0.73rem' }}
-                    onClick={handleClearLogs}
-                  >
-                    Confirm Clear
+                  <button style={{ ...btnPrimaryStyle, background: 'var(--loss)', padding: '6px 12px', fontSize: '0.73rem' }} onClick={handleClearLogs}>
+                    Confirm
                   </button>
-                  <button
-                    style={{ ...btnSecondaryStyle, padding: '6px 10px', fontSize: '0.73rem' }}
-                    onClick={() => setConfirmClearLogs(false)}
-                  >
+                  <button style={{ ...btnSecondaryStyle, padding: '6px 10px', fontSize: '0.73rem' }} onClick={() => setConfirmClearLogs(false)}>
                     Cancel
                   </button>
                 </div>
@@ -1082,7 +1007,7 @@ export default function MT5Bridge() {
 
           {logs.length === 0 ? (
             <div style={{ padding: '40px 16px', textAlign: 'center', color: 'var(--text-tertiary)', fontSize: '0.82rem' }}>
-              No bridge events logged yet. Click <strong>Test Ping</strong> or connect your MT5 EA to see activity here.
+              No sync activity yet.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -1097,44 +1022,22 @@ export default function MT5Bridge() {
                   <div
                     key={entry.id}
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '12px',
-                      flexWrap: 'wrap',
-                      padding: '10px 12px',
-                      borderRadius: 'var(--r-md)',
-                      background: 'var(--bg-tertiary)',
-                      border: '1px solid var(--border)',
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                      gap: '12px', flexWrap: 'wrap', padding: '10px 12px',
+                      borderRadius: 'var(--r-md)', background: 'var(--bg-tertiary)', border: '1px solid var(--border)',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 280px', minWidth: 0 }}>
                       <span style={{
-                        padding: '3px 8px',
-                        borderRadius: 'var(--r-full)',
-                        fontSize: '0.66rem',
-                        fontWeight: 700,
-                        fontFamily: 'var(--font-mono)',
-                        color: meta.color,
-                        background: meta.bg,
-                        border: `1px solid ${meta.border}`,
-                        flexShrink: 0,
+                        padding: '2px 8px', borderRadius: 'var(--r-full)',
+                        fontSize: '0.65rem', fontWeight: 700, fontFamily: 'var(--font-mono)',
+                        color: meta.color, background: meta.bg, border: `1px solid ${meta.border}`, flexShrink: 0,
                       }}>
                         {meta.label}
                       </span>
-                      {entry.symbol && (
-                        <span style={{ fontSize: '0.74rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>
-                          {entry.symbol}
-                        </span>
-                      )}
-                      {entry.ticket && (
-                        <span style={{ fontSize: '0.72rem', fontFamily: 'var(--font-mono)', color: 'var(--text-tertiary)' }}>
-                          #{entry.ticket}
-                        </span>
-                      )}
-                      <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-                        {entry.message}
-                      </span>
+                      {entry.symbol && <span style={{ fontSize: '0.74rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>{entry.symbol}</span>}
+                      {entry.ticket && <span style={{ fontSize: '0.72rem', fontFamily: 'var(--font-mono)', color: 'var(--text-tertiary)' }}>#{entry.ticket}</span>}
+                      <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{entry.message}</span>
                     </div>
                     <span style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
                       {formatDateTime(entry.created_at)}
@@ -1147,182 +1050,109 @@ export default function MT5Bridge() {
         </div>
       )}
 
-      {/* ─── TAB 4: WEBHOOK TESTER ─── */}
-      {activeTab === 'tester' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '16px' }}>
+      {/* ─── TAB 4: TEST & CSV IMPORT ─── */}
+      {activeTab === 'tools' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px' }}>
+          {/* CSV Import */}
+          <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                Import MT5 History CSV
+              </h2>
+              <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                Quick fallback: MT5 → Terminal → History → Right-click → Report → CSV.
+              </p>
+            </div>
+
+            <label
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                handleCsvUpload(e.dataTransfer.files?.[0]);
+              }}
+              style={{
+                border: '2px dashed var(--border-mid)', borderRadius: 'var(--r-lg)',
+                padding: '34px 18px', display: 'flex', flexDirection: 'column',
+                alignItems: 'center', gap: '8px', cursor: 'pointer',
+                background: 'var(--bg-tertiary)', textAlign: 'center',
+              }}
+            >
+              <input
+                type="file"
+                accept=".csv,.tsv,.txt"
+                style={{ display: 'none' }}
+                onChange={(e) => handleCsvUpload(e.target.files?.[0])}
+                disabled={csvStatus === 'loading'}
+              />
+              {csvStatus === 'loading'
+                ? <Loader size={26} style={{ color: 'var(--accent)', animation: 'spin 1s linear infinite' }} />
+                : <Upload size={26} style={{ color: 'var(--accent)' }} />}
+              <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                {csvStatus === 'loading' ? 'Importing...' : 'Drop MT5 CSV here or click to browse'}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>
+                Supports comma or tab-separated reports
+              </div>
+            </label>
+
+            {csvStatus && csvStatus !== 'loading' && (
+              <div style={{
+                padding: '10px 12px', borderRadius: 'var(--r-md)',
+                display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.78rem',
+                color: csvStatus === 'error' ? 'var(--loss)' : 'var(--profit)',
+                background: csvStatus === 'error' ? 'var(--loss-soft)' : 'var(--profit-soft)',
+                border: `1px solid ${csvStatus === 'error' ? 'var(--loss-border)' : 'var(--profit-border)'}`,
+              }}>
+                {csvStatus === 'success' ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
+                <span>{csvMessage}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Manual Webhook Test */}
           <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Send size={16} style={{ color: 'var(--accent)' }} />
-                <h2 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Send Test Webhook Deal
-                </h2>
-              </div>
+              <h2 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                Test Webhook Payload
+              </h2>
               <div style={{ display: 'flex', gap: '6px' }}>
-                <button style={btnSecondaryStyle} onClick={handleRandomTicket}>
+                <button style={{ ...btnSecondaryStyle, padding: '5px 10px', fontSize: '0.72rem' }} onClick={handleRandomTicket}>
                   Random Ticket
                 </button>
-                <button style={btnSecondaryStyle} onClick={() => setWebhookPayload(buildSamplePayload())}>
+                <button style={{ ...btnSecondaryStyle, padding: '5px 10px', fontSize: '0.72rem' }} onClick={() => setWebhookPayload(buildSamplePayload())}>
                   Reset
                 </button>
               </div>
             </div>
 
-            <div style={{
-              padding: '9px 12px',
-              borderRadius: 'var(--r-md)',
-              background: 'var(--warn-soft)',
-              border: '1px solid var(--border)',
-              fontSize: '0.74rem',
-              color: 'var(--text-secondary)',
-            }}>
-              Submitting sends a real <code style={{ fontFamily: 'var(--font-mono)' }}>POST /api/mt5/webhook</code> using your bridge token and saves the deal to your journal. Send the same ticket twice to verify deduplication.
-            </div>
-
             <textarea
               value={webhookPayload}
               onChange={(e) => setWebhookPayload(e.target.value)}
-              rows={18}
+              rows={11}
               spellCheck={false}
-              style={{ ...monoInputStyle, resize: 'vertical', lineHeight: 1.45 }}
+              style={{ ...monoInputStyle, resize: 'vertical', lineHeight: 1.4, fontSize: '0.73rem' }}
             />
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>
+                Re-send the same ticket to verify duplicate protection.
+              </span>
               <button style={btnPrimaryStyle} onClick={handleSendWebhookTest} disabled={sendingWebhook}>
                 {sendingWebhook ? <Loader size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={14} />}
-                Send Webhook Payload
+                Send Deal
               </button>
             </div>
-          </div>
 
-          <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Terminal size={16} style={{ color: 'var(--info)' }} />
-                <h2 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Response Inspector
-                </h2>
-              </div>
-              {webhookResponse && (
-                <span style={{
-                  padding: '3px 9px',
-                  borderRadius: 'var(--r-full)',
-                  fontSize: '0.7rem',
-                  fontWeight: 700,
-                  fontFamily: 'var(--font-mono)',
-                  color: webhookResponse.ok ? 'var(--profit)' : 'var(--loss)',
-                  background: webhookResponse.ok ? 'var(--profit-soft)' : 'var(--loss-soft)',
-                }}>
-                  {webhookResponse.status}{webhookResponse.latencyMs !== undefined ? ` • ${webhookResponse.latencyMs}ms` : ''}
-                </span>
-              )}
-            </div>
-
-            <pre style={{
-              ...monoInputStyle,
-              margin: 0,
-              minHeight: '220px',
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              flex: 1,
-            }}>
-              {webhookResponse
-                ? JSON.stringify(webhookResponse.body, null, 2)
-                : '// Click "Send Webhook Payload" to inspect the live response.\n// Example batch format: { "deals": [ { "ticket": "1", "symbol": "EURUSD", "profit": 50 } ] }'}
-            </pre>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={labelStyle}>cURL Example</span>
-                <button
-                  style={{ ...btnSecondaryStyle, padding: '4px 9px', fontSize: '0.7rem' }}
-                  onClick={() => handleCopy(
-                    'curl',
-                    `curl -X POST "${config?.webhookUrl || 'http://localhost:3001/api/mt5/webhook'}" -H "Content-Type: application/json" -H "X-MT5-Token: ${config?.apiToken || '<YOUR_TOKEN>'}" -d '{"ticket":"99001","symbol":"EURUSD","type":"Long","volume":1.0,"entryPrice":1.084,"exitPrice":1.086,"profit":200,"commission":-7}'`
-                  )}
-                >
-                  {copiedKey === 'curl' ? <Check size={12} style={{ color: 'var(--profit)' }} /> : <Copy size={12} />}
-                  Copy cURL
-                </button>
-              </div>
-              <pre style={{ ...monoInputStyle, margin: 0, fontSize: '0.72rem', overflowX: 'auto' }}>
-{`curl -X POST "${config?.webhookUrl || 'http://localhost:3001/api/mt5/webhook'}" \\
-  -H "Content-Type: application/json" \\
-  -H "X-MT5-Token: ${showToken ? (config?.apiToken || '<YOUR_TOKEN>') : '<YOUR_MT5_BRIDGE_TOKEN>'}" \\
-  -d '{"ticket":"99001","symbol":"EURUSD","type":"Long","volume":1.0,"entryPrice":1.084,"exitPrice":1.086,"profit":200,"commission":-7}'`}
+            {webhookResponse && (
+              <pre style={{
+                ...monoInputStyle,
+                margin: 0, fontSize: '0.72rem', whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                borderColor: webhookResponse.ok ? 'var(--profit-border)' : 'var(--loss-border)',
+              }}>
+                {JSON.stringify(webhookResponse.body, null, 2)}
               </pre>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ─── TAB 5: CSV IMPORT ─── */}
-      {activeTab === 'csv' && (
-        <div style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '720px' }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-              Import MT5 History CSV
-            </h2>
-            <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-              Prefer manual import? Export from MetaTrader 5 (Terminal → History → Right-click → Report → CSV) and drop the file below.
-            </p>
-          </div>
-
-          <label
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              handleCsvUpload(e.dataTransfer.files?.[0]);
-            }}
-            style={{
-              border: '2px dashed var(--border-mid)',
-              borderRadius: 'var(--r-lg)',
-              padding: '38px 20px',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: '10px',
-              cursor: 'pointer',
-              background: 'var(--bg-tertiary)',
-              textAlign: 'center',
-            }}
-          >
-            <input
-              type="file"
-              accept=".csv,.tsv,.txt"
-              style={{ display: 'none' }}
-              onChange={(e) => handleCsvUpload(e.target.files?.[0])}
-              disabled={csvStatus === 'loading'}
-            />
-            {csvStatus === 'loading' ? (
-              <Loader size={30} style={{ color: 'var(--accent)', animation: 'spin 1s linear infinite' }} />
-            ) : (
-              <Upload size={30} style={{ color: 'var(--accent)' }} />
             )}
-            <div style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-              {csvStatus === 'loading' ? 'Processing CSV...' : 'Drop MT5 CSV file here or click to browse'}
-            </div>
-            <div style={{ fontSize: '0.73rem', color: 'var(--text-tertiary)' }}>
-              Supports comma- or tab-separated MetaTrader 5 trade history reports
-            </div>
-          </label>
-
-          {csvStatus && csvStatus !== 'loading' && (
-            <div style={{
-              padding: '10px 14px',
-              borderRadius: 'var(--r-md)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontSize: '0.8rem',
-              color: csvStatus === 'error' ? 'var(--loss)' : 'var(--profit)',
-              background: csvStatus === 'error' ? 'var(--loss-soft)' : 'var(--profit-soft)',
-              border: `1px solid ${csvStatus === 'error' ? 'var(--loss-border)' : 'var(--profit-border)'}`,
-            }}>
-              {csvStatus === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-              <span>{csvMessage}</span>
-            </div>
-          )}
+          </div>
         </div>
       )}
     </div>

@@ -406,7 +406,7 @@ export const mt5 = {
   bridgeLogs: (limit = 50) => request(`/mt5/bridge/logs?limit=${limit}`),
   clearBridgeLogs: () =>
     request('/mt5/bridge/logs', { method: 'DELETE' }),
-  bridgeTrades: (limit = 100) => request(`/mt5/bridge/trades?limit=${limit}`),
+  bridgeTrades: (limit = 500) => request(`/mt5/bridge/trades?limit=${limit}`),
   testBridge: () =>
     request('/mt5/bridge/test', { method: 'POST' }),
   sendWebhookTest: (token, payload) =>
